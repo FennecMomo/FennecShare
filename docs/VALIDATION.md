@@ -238,3 +238,41 @@ projects/upload-demo/releases/r-.../downloads/01-9bc038d0.apk   ← 内部存储
 | 标签 | 单层标签，没有分组、没有层级、没有颜色；改名等价于「删掉再建」（引用会被一起摘掉） |
 | 管理页上传 | 单次请求体在内存里处理；试玩包按 2 GiB、下载包按 4 GiB 上限放行，超大包会很吃内存 |
 | 并发编辑 | 管理页没有「同一项目正在被别人编辑」的提示，两个标签页同时保存时以后保存的为准 |
+
+
+## 2026-10-20 WebGL 本地验证
+
+- `npm run verify`：构建成功，58/58 集成检查通过。新增覆盖压缩资源 MIME 与自动解压、HEAD/304、Unity fallback 原始字节、隔离开关、历史版本与回滚、后台参数校验。
+- `node tools/webgl-check.mjs`：本机 Edge 无头浏览器通过 WebGL 上下文、Gzip/Brotli Wasm 流式实例化、crossOriginIsolated 与 SharedArrayBuffer Worker 读写检查。
+- 未发布生产环境；未使用实际 Unity 游戏包，未验收实际游戏、移动设备或公网代理链路。
+
+
+## 2026-10-20 AI 上传 API 与 skill 本地验证
+
+- `npm run verify`：构建成功；现有 58/58 检查和新增上传 API 14/14 检查通过。
+- 新增检查使用隔离临时目录和真实 HTTP：权限/必填字段/未知字段、原始文件名及字节、SHA-256、整包 dryRun/原子提交及幂等、ZIP 越界/绝对路径/改名拒绝、保留空描述、草稿与显式上架、令牌撤销/过期及写锁内 revision 冲突。
+- 配套客户端实际执行查询、创建、编辑、原始 HTML、带指定原入口的 ZIP、下载版本、整包校验/正式发布和历史查询；CLI 实测签发与撤销，凭据只写测试目录文件，不输出密钥。
+- `quick_validate.py`：仓库 skill 及安装到本机 `~/.codex/skills/fennec-share-upload` 的 skill 均通过结构校验。此结果不等同于另一个 AI 的行为验收。
+- Edge WebGL 浏览器检查此前通过；上传 API 是 HTTP/CLI 验收，未声称实际 Unity 项目或移动设备验收。
+- 未部署生产环境，未签发生产令牌，未修改展示项目、生产数据、DNS、Cloudflare 或服务配置。公网大包上传限制尚需部署后实测。
+
+
+## 2026-11-05 增量更新与反馈本地基本检查
+
+构建成功；`node tools/services-smoke.mjs`在隔离临时目录中通过版本文件分片发布、FAD1生成/重建/哈希、完整包回退、Range和反馈提交/重试/附件/回复/关闭的关键链路。512KiB随机测试文件对应补丁65,625字节，不代表实际项目体积收益。本轮未做全面回归、视觉或安全专项、真实设备和生产验收；未改已有展示项目，参见待测试清单。
+
+## 2026-11-06 Hermes 正式部署：应用更新、反馈与 AI 帮助中心
+
+主人明确批准后，通过本机 `ops/hermes.ps1` 连接既有 Hermes 网站部署会话，上传并执行源码包部署；等待最终状态 `completed` 后记录。本次将本地预览中的应用更新/反馈及帮助中心一并上线。
+
+- 源码包：`fennec-share-1.1.0-20261106-help.tgz`，307,438字节，SHA-256 `ae882afb1268787d52eb10124a2d4c6016b8f5400a824278dcb7503833a32998`。不含本地数据、运行依赖、ops、实际env或本地测试密码文档。
+- 软件版本：`1.1.0`；完整buildId：`5d0538498928a655c0c600ce8cc6b5ff9c2c55e6df47367aa7b7ddfe028d9e33`。Linux暂存、生产构建及公网返回内容指纹一致；生产builtAt为`2026-11-06T06:06:52.768Z`。构建时间与本地不同，不复制Windows的manifest。
+- 服务器构建：Node`24.22.0`，`npm ci`、`npm run build`通过。`tools/services-smoke.mjs`仅在临时数据/端口通过更新发布、FAD1重建、整包回退、Range与反馈凭据/重试/附件/回复/关闭；本次随机512KiB样本补丁65,626字节，不代表实际安装包收益。
+- 正式服务：按既有部署脚本`--skip-systemd`且显式指定生产路径更新，仅重启`fennec-share.service`。2026-11-06 14:07:09 CST启动，PID`13595 → 406611`，active、NRestarts=0。运行进程确认`DATA_DIR=/home/ubuntu/fennec-share-data`，监听`127.0.0.1:8770`；未带入暂存测试环境。
+- 回环与公网：`/healthz`、`/`、`/admin`与前端资源正常。`/help`默认Markdown；15页、嵌套发布指南、`/help/all`、更新记录、机器索引、JSON格式与`/llms.txt`正常。`/help/schema.json`与发布API契约一致，包含updates/feedback和2MiB分片。独立应用SDK、上传skill/客户端可下载，未认证capabilities仍401。Codex另从公网独立核验了全部15页的正文指纹、版本/构建信息及上述主要入口。
+- 新资源：`main-CgSfqgpW.js`、`main-CeFB1VT3.css`、`admin-rKooo1iA.js`、`admin-CpJtSk0v.css`、`services-ThqpfQVc.js`均可达。未做浏览器视觉或表单交互验收。
+- 内容保留：部署前后catalog SHA-256均为`ba1ceaac64def548bd7f714e8f1f0b360aaa78a8ea217f895065f1a9fd606e99`，revision39、12项目/10上架；114个展示文件整体指纹`938ea8319d50c11ac33693d3b72fa51138a3750a643e7e88a36b52e2bd308e8e`保持一致。后台auth、发布令牌登记、env和systemd单元前后哈希一致；未重设生产密码、签发或提权令牌，未向生产写入测试反馈或更新。
+- 备份：内容由既有CLI备份至`/home/ubuntu/backups/fennec-share-data-20261106-140453/fennec-share-backup-2026-11-06T06-04-53-149Z`；代码/dist备份`fennec-share-code-20261106-140501.tgz`，对应依赖另备份于同一backups目录；凭据有受限备份，未输出内容。未做恢复演练。
+- Hermes上传skill：仅同步既有`/home/ubuntu/.hermes/skills/fennec-share-upload`的SKILL.md及scripts/upload.mjs，核对与本次源码一致。未重启Hermes，未改DNS、Cloudflare、代理、系统Node、ManagerCore/bridge或其他服务。
+
+未验证：全面回归、安全专项、真实设备安装/签名/运行中替换、真实大包公网分片和长时断网、反馈公网实际提交/回复、第三方AI使用效果与移动端视觉。现有令牌没有自动获得updates/feedback权限，需要使用时由管理员按授权调整。后续清单见`PENDING_TESTS.md`。

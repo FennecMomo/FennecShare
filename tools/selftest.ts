@@ -8,6 +8,7 @@
  * 路径穿越拒绝、catalog 热更新等。
  */
 import http from 'node:http';
+import { gzipSync, brotliCompressSync } from 'node:zlib';
 import { type AddressInfo } from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1001,6 +1002,60 @@ async function main(): Promise<void> {
         body: JSON.stringify({ currentPassword: 'selftest-pass-2027', newPassword: '123' }),
       });
       assertEqual(response.status, 400, '状态');
+    });
+    section('WebGL');
+    await check('Compressed assets, isolation, version policy, HEAD and cache', async () => {
+      await write('webgl/index.html', '<!doctype html><title>WebGL test</title>');
+      const assets = [['game.wasm', Buffer.from([0,97,115,109,1,0,0,0]), 'application/wasm'], ['game.js', Buffer.from('globalThis.test=true;'), 'text/javascript; charset=utf-8'], ['game.data', Buffer.from('data'), 'application/octet-stream']] as const;
+      for (const [name, bytes] of assets) {
+        await write(`webgl/Build/${name}`, bytes);
+        await write(`webgl/Build/${name}.gz`, gzipSync(bytes));
+        await write(`webgl/Build/${name}.br`, brotliCompressSync(bytes));
+      }
+      await write('webgl/Build/game.wasm.unityweb', gzipSync(assets[0][1]));
+      const manifest = { slug: 'webgl-check', title: 'WebGL test', summary: 'HTTP test', categories: ['web'], web: { directory: '../webgl', entry: 'index.html', crossOriginIsolation: true } };
+      const manifestPath = await write('manifests/webgl.json', JSON.stringify(manifest));
+      await publishProject(publisherConfig, { manifestPath });
+      const page = await fetch(`${base}/play/webgl-check/`);
+      const oldUrl = page.url;
+      assertEqual(page.headers.get('cross-origin-opener-policy'), 'same-origin', 'COOP');
+      assertEqual(page.headers.get('cross-origin-embedder-policy'), 'require-corp', 'COEP');
+      for (const [name, bytes, mime] of assets) {
+        for (const suffix of ['', '.gz', '.br']) {
+          const url = `${oldUrl}Build/${name}${suffix}`;
+          const response = await fetch(url);
+          const encoding = suffix === '.gz' ? 'gzip' : suffix === '.br' ? 'br' : null;
+          assertEqual(response.headers.get('content-type'), mime, 'MIME');
+          assertEqual(response.headers.get('content-encoding'), encoding, 'encoding');
+          assert(Buffer.from(await response.arrayBuffer()).equals(bytes), 'decoded bytes');
+          const head = await fetch(url, { method: 'HEAD' });
+          assertEqual(head.status, 200, 'HEAD');
+          assertEqual(head.headers.get('content-encoding'), encoding, 'HEAD encoding');
+          const cached = await fetch(url, { headers: { 'if-none-match': head.headers.get('etag')! } });
+          assertEqual(cached.status, 304, '304');
+          assertEqual(cached.headers.get('cross-origin-embedder-policy'), 'require-corp', '304 isolation');
+        }
+      }
+      const fallback = await fetch(`${oldUrl}Build/game.wasm.unityweb`);
+      assertEqual(fallback.headers.get('content-encoding'), null, 'Unity fallback opaque');
+      assert(Buffer.from(await fallback.arrayBuffer()).equals(gzipSync(assets[0][1])), 'fallback bytes');
+      assertEqual((await fetch(`${oldUrl}Build/missing.wasm.br`)).status, 404, 'missing asset');
+      manifest.web.crossOriginIsolation = false;
+      await write('manifests/webgl.json', JSON.stringify(manifest));
+      const updated = await publishProject(publisherConfig, { manifestPath });
+      assert(updated.changed && updated.parts.includes('web'), 'policy change publishes web');
+      assertEqual((await fetch(`${base}/play/webgl-check/`)).headers.get('cross-origin-embedder-policy'), null, 'opt out');
+      assertEqual((await fetch(oldUrl)).headers.get('cross-origin-embedder-policy'), 'require-corp', 'old policy');
+      await rollbackProject(publisherConfig, { slug: 'webgl-check' });
+      assertEqual((await fetch(`${base}/play/webgl-check/`)).headers.get('cross-origin-embedder-policy'), 'require-corp', 'rollback');
+      assertEqual((await fetch(`${base}/`)).headers.get('cross-origin-embedder-policy'), null, 'site unchanged');
+    });
+    await check('Admin isolation flag and validation', async () => {
+      for (const flag of ['yes', 'true']) {
+        const result = await adminFetch('/api/admin/projects/admin-created/web', { method: 'PUT', headers: { 'content-type': 'text/html', 'x-cross-origin-isolation': flag }, body: '<html>test</html>' });
+        assertEqual(result.status, flag === 'yes' ? 400 : 200, 'flag validation');
+      }
+      assertEqual((await fetch(`${base}/play/admin-created/`)).headers.get('cross-origin-embedder-policy'), 'require-corp', 'admin isolation');
     });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

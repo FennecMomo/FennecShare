@@ -133,6 +133,19 @@ async function handle(req: Request, res: Response, deps: PlayDeps): Promise<void
 
   const rest = segments.slice(4);
   const entryRelative = await resolveEntry(project, releaseId, webRoot);
+  // Read the policy from the requested release, never from a newer release.
+  let isolated = false;
+  try {
+    const release = JSON.parse(await fs.readFile(path.join(webRoot, '..', 'release.json'), 'utf8'));
+    isolated = release.web?.crossOriginIsolation === true;
+  } catch {
+    isolated = project.web?.releaseId === releaseId && project.web.crossOriginIsolation === true;
+  }
+  if (isolated) {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  }
 
   if (rest.length === 0) {
     const entryPath = entryRelative ? resolveWithin(webRoot, entryRelative) : null;
@@ -210,8 +223,13 @@ async function resolveEntry(project: StoredProject, releaseId: string, webRoot: 
 }
 
 async function servePlayFile(req: Request, res: Response, absPath: string): Promise<void> {
+  // .unityweb is decompressed by Unity's loader, not by the browser.
+  const compression = /\.(gz|br)$/i.exec(absPath);
+  const encoding = compression ? (compression[1]?.toLowerCase() === 'br' ? 'br' : 'gzip') : null;
+  const originalPath = compression ? absPath.slice(0, -compression[0].length) : absPath;
   await streamFile(req, res, absPath, {
-    contentType: contentTypeFor(absPath),
+    contentType: contentTypeFor(originalPath),
+    extraHeaders: encoding ? { 'Content-Encoding': encoding } : {},
     cacheControl: IMMUTABLE,
     allowRange: false,
   });

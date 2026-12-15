@@ -70,6 +70,7 @@ export interface WebRelease {
   publicUrl: string;
   /** 是否为项目启用了 SPA history fallback（默认关闭）。 */
   spaFallback: boolean;
+  crossOriginIsolation?: boolean;
   /** 发布内容整体指纹（文件路径 + 大小 + 哈希），用于识别重复发布。 */
   contentHash: string;
   publishedAt: string;

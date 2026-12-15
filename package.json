@@ -14,14 +14,16 @@
     "typecheck": "tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "build": "npm run typecheck && npm run build:web && npm run build:server",
     "build:web": "vite build",
-    "build:server": "tsc -p tsconfig.server.json",
+    "build:server": "tsc -p tsconfig.server.json && node tools/build-client.mjs && npm run build:help",
+    "build:help": "node tools/build-help.mjs",
     "start": "node dist/server/index.js",
     "publish-project": "node dist/tools/publish.js",
     "publish-project:dev": "tsx tools/publish.ts",
     "seed:demo": "node dist/tools/publish.js seed --demo-dir demo",
     "selftest": "node dist/tools/selftest.js",
     "check:public": "node tools/public-check.mjs",
-    "verify": "npm run build && npm run selftest"
+    "verify": "npm run build && npm run selftest && npm run selftest:publisher",
+    "selftest:publisher": "node dist/tools/publisher-selftest.js"
   },
   "dependencies": {
     "express": "^5.1.0",
@@ -37,6 +39,7 @@
     "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^5.2.0",
     "concurrently": "^9.2.5",
+    "esbuild": "^0.28.2",
     "playwright-core": "^1.64.1",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",

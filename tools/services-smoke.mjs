@@ -1,0 +1,45 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {createApp} from '../dist/server/app.js';
+import {createLogger} from '../dist/server/logger.js';
+import {createProject} from '../dist/tools/lib/create.js';
+import {writeAuth} from '../dist/server/admin/auth.js';
+import {issueToken} from '../dist/server/publisher/tokens.js';
+import {prepareUpdate,loadOrCreateFeedbackTicket,submitFeedback,getFeedback,closeFeedback} from '../dist/integration/client.mjs';
+const root=await fs.mkdtemp(path.join(os.tmpdir(),'share-services-'));const config={dataDir:path.join(root,'data'),publicBaseUrl:null,logLevel:'error'};
+const server=http.createServer(createApp({config:{...config,host:'127.0.0.1',port:0,webDistDir:path.resolve('dist/web')},logger:createLogger('error')}).app);
+const digest=b=>createHash('sha256').update(b).digest('hex');
+const child=(args,env)=>new Promise((resolve,reject)=>{const p=spawn(process.execPath,args,{env:{...process.env,...env},windowsHide:true});let output='';p.stdout.on('data',b=>output+=b);p.stderr.on('data',()=>{});p.on('error',reject);p.on('close',code=>resolve({code,output}));});
+try{
+ await createProject(config,{slug:'service-smoke',title:'Temporary',summary:'temporary',categories:['desktop'],published:true});await writeAuth(config.dataDir,'SmokePass2026');
+ const {token}=await issueToken(config.dataDir,{name:'temporary',projects:['service-smoke'],scopes:['updates','feedback'],editableFields:[],expiresAt:new Date(Date.now()+86400000).toISOString()});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
+ const login=await fetch(base+'/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json','x-fennec-admin':'1'},body:JSON.stringify({password:'SmokePass2026'})});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
+ const admin=async(route,method='GET',value)=>{const r=await fetch(base+'/api/admin/services'+route,{method,headers:{cookie,'x-fennec-admin':'1','Content-Type':'application/json'},...(value===undefined?{}:{body:JSON.stringify(value)})});assert(r.ok,`admin ${r.status}`);return r.json();};
+ const tokenFile=path.join(root,'credential');await fs.writeFile(tokenFile,token);const env={FENNEC_BASE_URL:base,FENNEC_TOKEN_FILE:tokenFile};
+ const oldBytes=randomBytes(512*1024);const newBytes=Buffer.from(oldBytes);newBytes[128000]^=1;
+ const oldFile=path.join(root,'Original-1.0.exe'),newFile=path.join(root,'Original-2.0.exe');await fs.writeFile(oldFile,oldBytes);await fs.writeFile(newFile,newBytes);
+ const publish=async(file,version)=>{
+  const r=await child(['docs/skills/fennec-share-upload/scripts/upload.mjs','update','--slug','service-smoke','--file',file,'--platform','windows','--version',version],env);assert.equal(r.code,0,'publish client');
+  for(let n=0;n<100;n++){const data=await admin('/projects/service-smoke/services');const item=data.releases.find(r=>r.version===version);if(item?.state==='ready')return item;if(item?.state==='failed')throw new Error('update build failed');await new Promise(r=>setTimeout(r,50));}throw new Error('build timed out');
+ };
+ await publish(oldFile,'1.0');const release=await publish(newFile,'2.0');assert.equal(release.deltas.length,1);
+ const manifestUrl=base+'/api/updates/service-smoke/windows/stable/latest.json';const manifest=await(await fetch(manifestUrl)).json();assert.equal(manifest.version,'2.0');assert.equal(manifest.full.sha256,digest(newBytes));
+ const deltaResult=await prepareUpdate({manifestUrl,project:'service-smoke',platform:'windows',currentVersion:'1.0',baseFile:oldFile,output:path.join(root,'from-delta.exe')});assert.equal(deltaResult.mode,'delta');assert.deepEqual(await fs.readFile(deltaResult.file),newBytes);
+ const fullResult=await prepareUpdate({manifestUrl,project:'service-smoke',platform:'windows',currentVersion:'unknown',output:path.join(root,'from-full.exe')});assert.equal(fullResult.mode,'full');assert.deepEqual(await fs.readFile(fullResult.file),newBytes);
+ const asset=await fetch(base+manifest.full.url,{headers:{Range:'bytes=0-31'}});assert.equal(asset.status,206);assert.equal((await asset.arrayBuffer()).byteLength,32);
+ const ticketFile=path.join(root,'ticket.json');const input={slug:'service-smoke',category:'Problem',title:'Temporary feedback',body:'Smoke workflow',appVersion:'2.0'};
+ const ticket=await loadOrCreateFeedbackTicket(ticketFile,input);const attachment=path.join(root,'actual.log');await fs.writeFile(attachment,'temporary smoke log');
+ const receipt=await submitFeedback(base,ticket,[attachment]);assert.equal(receipt.attachments.length,1);const retry=await submitFeedback(base,ticket,[attachment]);assert.equal(retry.id,receipt.id);assert.equal(retry.attachments.length,1);
+ const managed=await admin('/feedback');assert.equal(managed.total,1);assert.equal(managed.items[0].title,input.title);
+ await admin(`/feedback/${receipt.id}`,'PATCH',{status:'Accepted',reply:'Received'});assert.equal((await getFeedback(base,receipt.id,ticket)).reply,'Received');
+ const fileResponse=await fetch(base+`/api/admin/services/feedback/${receipt.id}/attachments/${receipt.attachments[0].id}`,{headers:{cookie}});assert.equal(await fileResponse.text(),'temporary smoke log');
+ assert.equal((await closeFeedback(base,receipt.id,ticket)).status,'UserClosed');
+ assert.equal((await fetch(base+'/api/integration/client.mjs')).status,200);
+ console.log(`PASS: update publication + FAD1 reconstruction (${release.deltas[0].size}/${newBytes.length} bytes), verified full fallback, Range download, feedback ticket/retry/attachment/admin reply/user close, client bundle`);
+}finally{await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});}

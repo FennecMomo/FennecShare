@@ -1,3 +1,6 @@
+import { managementServiceRouter } from '../services/routes.js';
+import { createChunkRouter } from '../publisher/chunks.js';
+import { issueToken, readTokens, publicPolicy, editToken, tokenLog, SCOPES, META_FIELDS } from '../publisher/tokens.js';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import path from 'node:path';
 import type { AppConfig, PublisherConfig } from '../config.js';
@@ -96,6 +99,24 @@ export function createAdminApiRouter(deps: AdminDeps): Router {
     }
     return token;
   };
+
+  router.use('/uploads', (req, res, next) => { if (requireSession(req,res)) next(); }, createChunkRouter(engineConfig(deps), () => ({owner:'admin'})));
+  router.use('/services', (req,res,next)=>{if(requireSession(req,res))next();}, managementServiceRouter(engineConfig(deps)));
+  router.get('/tokens', async (req, res, next) => {
+    try { if (!requireSession(req, res)) return; sendJson(res, 200, { tokens: (await readTokens(deps.config.dataDir)).map(r => ({ ...publicPolicy(r), canCopy: !!r.secret })), scopes: SCOPES, fields: META_FIELDS }); } catch (e) { next(e); }
+  });
+  router.get('/tokens/logs', async (req, res, next) => {
+    try { if (!requireSession(req, res)) return; sendJson(res, 200, { logs: await tokenLog(deps.config.dataDir) }); } catch (e) { next(e); }
+  });
+  router.post('/tokens', async (req, res, next) => {
+    try { if (!requireSession(req, res)) return; const result = await issueToken(deps.config.dataDir, req.body); await tokenLog(deps.config.dataDir, { actor: 'admin', action: 'create', tokenId: result.record.id }); sendJson(res, 201, { token: result.token, record: publicPolicy(result.record) }); } catch (e) { if (!handleAdminError(e, res)) next(e); }
+  });
+  router.post('/tokens/:id/copy', async (req, res, next) => {
+    try { if (!requireSession(req, res)) return; const record = (await readTokens(deps.config.dataDir)).find(r => r.id === req.params.id); if (!record?.secret) { sendJson(res, 409, { error: { message: '旧令牌仅存哈希，无法恢复原文；请生成新令牌' } }); return; } await tokenLog(deps.config.dataDir, { actor: 'admin', action: 'copy', tokenId: record.id }); sendJson(res, 200, { token: record.secret }); } catch (e) { next(e); }
+  });
+  for (const method of ['patch', 'delete'] as const) router[method]('/tokens/:id', async (req, res, next) => {
+    try { if (!requireSession(req, res)) return; await editToken(deps.config.dataDir, String(req.params.id), method === 'patch' ? req.body : undefined); await tokenLog(deps.config.dataDir, { actor: 'admin', action: method, tokenId: req.params.id }); sendJson(res, 200, { ok: true }); } catch (e) { if (!handleAdminError(e, res)) next(e); }
+  });
 
   router.get('/session', async (req, res, next) => {
     try {
@@ -217,6 +238,7 @@ export function createAdminApiRouter(deps: AdminDeps): Router {
           screenshots: project.screenshots,
           web: project.web,
           downloads: project.downloads.map((download) => ({
+            id: download.id,
             fileName: download.fileName,
             platform: download.platform,
             version: download.version,
@@ -452,10 +474,16 @@ export function createAdminApiRouter(deps: AdminDeps): Router {
         });
         return;
       }
+      const isolation = req.get('x-cross-origin-isolation');
+      if (isolation !== undefined && isolation !== 'true' && isolation !== 'false') {
+        sendJson(res, 400, { error: { code: 'invalid_upload', message: 'x-cross-origin-isolation 必须是 true 或 false' } });
+        return;
+      }
       const fileName = decodeHeaderName(req.get('x-file-name')) ?? 'index.html';
       const result = await updateProjectWeb(engineConfig(deps), req.params.slug ?? '', {
         fileName,
         buffer: req.body,
+        crossOriginIsolation: isolation === 'true',
       });
       deps.logger.info('管理页面发布试玩包', { slug: result.slug, releaseId: result.releaseId, entry: result.entry });
       sendJson(res, 200, {

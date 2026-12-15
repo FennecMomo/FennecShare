@@ -33,6 +33,10 @@ export interface PublishOptions {
   manifestPath: string;
   /** 只做校验和内容准备，不写 catalog、不创建 release 目录。 */
   dryRun?: boolean;
+  /** Checked inside the write lock to protect remote bundle snapshots. */
+  expectedRevision?: number;
+  /** Remote content releases keep descriptive metadata byte-for-byte; displayVersion remains explicit. */
+  preserveProjectInfo?: boolean;
 }
 
 export interface PublishResult {
@@ -90,7 +94,7 @@ interface StagedDownload {
 interface Staged {
   dir: string;
   hasContent: boolean;
-  web: { entry: string; spaFallback: boolean; contentHash: string; fileCount: number; totalBytes: number } | null;
+  web: { entry: string; spaFallback: boolean; crossOriginIsolation?: boolean; contentHash: string; fileCount: number; totalBytes: number } | null;
   cover: StagedMedia | null;
   screenshots: StagedMedia[];
   downloads: StagedDownload[];
@@ -211,6 +215,7 @@ async function stageAll(stagingDir: string, manifest: ResolvedManifest, limits: 
     web = {
       entry: info.entry,
       spaFallback: manifest.web.spaFallback,
+      crossOriginIsolation: manifest.web.crossOriginIsolation === true,
       contentHash: sha256Buffer(Buffer.from(JSON.stringify(hashed.files), 'utf8')),
       fileCount: hashed.files.length,
       totalBytes: hashed.totalBytes,
@@ -262,7 +267,7 @@ function fingerprintOf(input: {
     cover: input.cover ? { sha256: input.cover.sha256, alt: input.cover.alt } : null,
     screenshots: input.screenshots.map((shot) => ({ sha256: shot.sha256, alt: shot.alt })),
     web: input.web
-      ? { entry: input.web.entry, spaFallback: input.web.spaFallback, contentHash: input.web.contentHash }
+      ? { entry: input.web.entry, spaFallback: input.web.spaFallback, crossOriginIsolation: input.web.crossOriginIsolation === true, contentHash: input.web.contentHash }
       : null,
     downloads: [...input.downloads]
       .map((download) => ({
@@ -336,6 +341,7 @@ function buildProject(args: {
       entry: staged.web.entry,
       publicUrl: `/play/${slug}/`,
       spaFallback: staged.web.spaFallback,
+      crossOriginIsolation: staged.web.crossOriginIsolation === true,
       contentHash: staged.web.contentHash,
       publishedAt: nowIso,
     };
@@ -389,7 +395,8 @@ function buildProject(args: {
   const parts: ReleasePart[] = [];
   const sameWeb = (existing?.web?.contentHash ?? null) === (web?.contentHash ?? null) &&
     (existing?.web?.entry ?? null) === (web?.entry ?? null) &&
-    (existing?.web?.spaFallback ?? null) === (web?.spaFallback ?? null);
+    (existing?.web?.spaFallback ?? null) === (web?.spaFallback ?? null) &&
+    (existing?.web?.crossOriginIsolation ?? false) === (web?.crossOriginIsolation ?? false);
   if (!sameWeb) parts.push('web');
 
   const sameMedia =
@@ -478,7 +485,17 @@ export async function publishProject(config: PublisherConfig, options: PublishOp
 
   try {
     const catalog = await readCatalogFile(config.dataDir);
+    if (options.expectedRevision !== undefined && options.expectedRevision !== catalog.revision) {
+      throw new PublishError('revision_conflict', '目录已改变，请重新读取项目信息后发布');
+    }
     const existing = findProject(catalog, manifest.slug);
+    if (options.preserveProjectInfo && existing) {
+      Object.assign(manifest, {
+        title: existing.title, summary: existing.summary, description: existing.description,
+        categories: existing.categories, tags: existing.tags, sortOrder: existing.sortOrder,
+        demo: existing.demo, published: existing.published,
+      });
+    }
     const now = new Date();
     const nowIso = now.toISOString();
     const stagingDir = path.join(config.dataDir, 'staging', makeTempName(manifest.slug));

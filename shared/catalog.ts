@@ -269,6 +269,7 @@ export function validateCatalog(value: unknown): { ok: true; catalog: CatalogFil
         if (typeof web.publicUrl !== 'string' || !PLAY_URL_PATTERN.test(web.publicUrl) || web.publicUrl !== `/play/${String(slug)}/`) {
           push(`${at}.web.publicUrl`, '必须是 /play/<slug>/');
         }
+        if (web.crossOriginIsolation !== undefined && typeof web.crossOriginIsolation !== 'boolean') push(`${at}.web.crossOriginIsolation`, '必须是布尔值');
         if (typeof web.spaFallback !== 'boolean') push(`${at}.web.spaFallback`, '必须是布尔值');
         if (web.contentHash !== undefined && typeof web.contentHash !== 'string') {
           push(`${at}.web.contentHash`, '必须是字符串');

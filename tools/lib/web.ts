@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { isSafeFileName } from '../../shared/paths.js';
 import { findProject } from '../../shared/catalog.js';
 import type { StoredProject } from '../../shared/types.js';
 import type { PublisherConfig } from '../../server/config.js';
@@ -17,7 +18,10 @@ import { copyDirectorySafely, detectWebRoot, extractZipSafely } from './package.
 export interface WebUploadInput {
   /** 上传时的原始文件名，用于单文件 HTML 的入口命名。 */
   fileName: string;
-  buffer: Buffer;
+  buffer?: Buffer;
+  filePath?: string;
+  crossOriginIsolation?: boolean;
+  entry?: string;
 }
 
 export interface WebUpdateResult {
@@ -56,15 +60,12 @@ function looksLikeHtml(buffer: Buffer): boolean {
   return head.includes('<!doctype html') || head.includes('<html') || head.includes('<head') || head.includes('<body');
 }
 
-/** 单文件 HTML 的入口名：保留原文件名，只做必要的清洗。 */
+/** Preserve the delivered filename; reject unsafe input instead of silently renaming it. */
 export function safeEntryName(fileName: string): string {
-  const base = path.basename(fileName ?? '').trim();
-  const cleaned = base.replace(/[\\/:*?"<>|\0\r\n\t]+/g, '_').slice(0, 80);
-  if (!/\.html?$/i.test(cleaned)) {
-    const stem = cleaned.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9\u4e00-\u9fa5._-]+/g, '_') || 'index';
-    return `${stem}.html`;
+  if (!isSafeFileName(fileName) || !/\.html?$/i.test(fileName)) {
+    throw new PublishError('invalid_upload', 'HTML 入口必须使用安全的原始 .html/.htm 文件名，不会自动重命名');
   }
-  return cleaned;
+  return fileName;
 }
 
 async function exists(target: string): Promise<boolean> {
@@ -88,7 +89,13 @@ export async function updateProjectWeb(
   input: WebUploadInput,
 ): Promise<WebUpdateResult> {
   const limits = loadLimits();
-  const buffer = input.buffer;
+  let buffer = input.buffer;
+  const size = input.filePath ? (await fs.promises.stat(input.filePath)).size : buffer?.length ?? 0;
+  if (input.filePath) {
+    const handle = await fs.promises.open(input.filePath, 'r');
+    try { buffer = Buffer.alloc(Math.min(size, 4096)); await handle.read(buffer, 0, buffer.length, 0); }
+    finally { await handle.close(); }
+  }
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     throw new PublishError('invalid_upload', '上传内容为空');
   }
@@ -98,11 +105,11 @@ export async function updateProjectWeb(
     if (!looksLikeHtml(buffer)) {
       throw new PublishError('invalid_upload', '只接受 .html 文件或 ZIP 包（单文件 HTML 需要包含 <html>/<body> 等标签）');
     }
-    if (buffer.length > limits.maxEntryBytes) {
-      throw new PublishError('invalid_upload', `HTML 文件过大：${buffer.length} 字节`);
+    if (size > limits.maxEntryBytes) {
+      throw new PublishError('invalid_upload', `HTML 文件过大：${size} 字节`);
     }
-  } else if (buffer.length > limits.maxZipBytes) {
-    throw new PublishError('invalid_upload', `ZIP 包过大：${buffer.length} 字节`);
+  } else if (size > limits.maxZipBytes) {
+    throw new PublishError('invalid_upload', `ZIP 包过大：${size} 字节`);
   }
 
   await ensureDataLayout(config.dataDir);
@@ -128,11 +135,12 @@ export async function updateProjectWeb(
       workDir = path.join(config.dataDir, 'staging', `web-${slug}-${randomBytes(4).toString('hex')}`);
       await fs.promises.mkdir(workDir, { recursive: true });
       const zipPath = path.join(workDir, 'upload.zip');
-      await fs.promises.writeFile(zipPath, buffer);
+      if (input.filePath) await fs.promises.copyFile(input.filePath, zipPath);
+      else await fs.promises.writeFile(zipPath, buffer);
       const extractDir = path.join(workDir, 'extract');
       const extracted = await extractZipSafely(zipPath, extractDir, limits);
       warnings.push(...extracted.warnings);
-      const info = await detectWebRoot(extractDir, null, limits);
+      const info = await detectWebRoot(extractDir, input.entry ?? null, limits);
       warnings.push(...info.warnings);
       sourceWebRoot = info.webRoot;
       entry = info.entry;
@@ -161,7 +169,8 @@ export async function updateProjectWeb(
       const copied = await copyDirectorySafely(sourceWebRoot, webDir, limits);
       warnings.push(...copied.warnings);
     } else {
-      await fs.promises.writeFile(path.join(webDir, entry), buffer);
+      if (input.filePath) await fs.promises.copyFile(input.filePath, path.join(webDir, entry));
+      else await fs.promises.writeFile(path.join(webDir, entry), buffer);
     }
 
     const hashed = await hashDirectory(webDir);
@@ -182,7 +191,7 @@ export async function updateProjectWeb(
       releaseId,
       slug,
       createdAt: nowIso,
-      web: { entry, spaFallback: false, contentHash, fileCount: hashed.files.length, totalBytes: hashed.totalBytes },
+      web: { entry, crossOriginIsolation: input.crossOriginIsolation === true, spaFallback: false, contentHash, fileCount: hashed.files.length, totalBytes: hashed.totalBytes },
     };
     await fs.promises.writeFile(path.join(stagingDir, 'release.json'), `${JSON.stringify(nextReleaseDoc, null, 2)}\n`, 'utf8');
 
@@ -196,6 +205,7 @@ export async function updateProjectWeb(
       entry,
       publicUrl: `/play/${slug}/`,
       spaFallback: false,
+      crossOriginIsolation: input.crossOriginIsolation === true,
       contentHash,
       publishedAt: nowIso,
     };

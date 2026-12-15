@@ -1,6 +1,9 @@
+import { UpdatesPanel } from './ServicesPanel';
+import { FeedbackPanel } from './FeedbackPanel';
+import { uploadFile } from './chunkUpload';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-type Tab = 'projects' | 'tags' | 'stats';
+type Tab = 'projects' | 'tags' | 'stats' | 'tokens' | 'updates' | 'feedback';
 
 interface AdminProject {
   slug: string;
@@ -18,8 +21,8 @@ interface AdminProject {
   updatedAt: string;
   cover: { url: string; alt: string; releaseId: string; fileName: string } | null;
   screenshots: Array<{ url: string; alt: string; releaseId: string; fileName: string }>;
-  web: { entry: string; publicUrl: string; releaseId: string } | null;
-  downloads: Array<{ fileName: string; platform: string; version: string | null; size: number; publicUrl: string }>;
+  web: { entry: string; publicUrl: string; releaseId: string; crossOriginIsolation?: boolean } | null;
+  downloads: Array<{ id: string; fileName: string; platform: string; version: string | null; size: number; publicUrl: string }>;
   releaseCount: number;
 }
 
@@ -295,6 +298,9 @@ export default function AdminApp() {
             ['projects', '项目'],
             ['tags', '标签'],
             ['stats', '数据'],
+            ['updates', '版本更新'],
+            ['feedback', '用户反馈'],
+            ['tokens', '令牌管理'],
           ] as Array<[Tab, string]>
         ).map(([key, label]) => (
           <button
@@ -374,6 +380,9 @@ export default function AdminApp() {
       ) : null}
 
       {tab === 'stats' ? <StatsPanel /> : null}
+      {tab === 'updates' ? <UpdatesPanel projects={projects} /> : null}
+      {tab === 'feedback' ? <FeedbackPanel projects={projects} /> : null}
+      {tab === 'tokens' ? <TokenPanel projects={projects} /> : null}
 
       {showCreate ? (
         <CreateProjectModal
@@ -436,6 +445,8 @@ function ProjectEditor({ project, allTags, onChanged, onError }: EditorProps) {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<'cover' | 'shots' | 'web' | 'download' | null>(null);
 
+  const [uploadProgress, setUploadProgress] = useState('');
+  const [webIsolation, setWebIsolation] = useState(project.web?.crossOriginIsolation === true);
   const [downloadPlatform, setDownloadPlatform] = useState('windows');
   const [downloadVersion, setDownloadVersion] = useState('');
   const [downloadDefault, setDownloadDefault] = useState(false);
@@ -521,17 +532,9 @@ function ProjectEditor({ project, allTags, onChanged, onError }: EditorProps) {
       onError('只接受 .html 文件或 .zip 包');
       return;
     }
-    setUploading('web');
+    setUploadProgress(''); setUploading('web');
     try {
-      const buffer = await file.arrayBuffer();
-      const result = await api<{ message: string }>(`/api/admin/projects/${project.slug}/web`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': isZip ? 'application/zip' : 'text/html; charset=utf-8',
-          'x-file-name': encodeURIComponent(file.name),
-        },
-        body: buffer,
-      });
+      const result = await uploadFile(file, { slug:project.slug,kind:'web',crossOriginIsolation:webIsolation },setUploadProgress);
       await onChanged(result.message);
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -553,21 +556,9 @@ function ProjectEditor({ project, allTags, onChanged, onError }: EditorProps) {
 
   const uploadDownload = async (file: File | undefined) => {
     if (!file) return;
-    setUploading('download');
+    setUploadProgress(''); setUploading('download');
     try {
-      const buffer = await file.arrayBuffer();
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/octet-stream',
-        'x-file-name': encodeURIComponent(file.name),
-        'x-platform': downloadPlatform,
-      };
-      if (downloadVersion.trim().length > 0) headers['x-version'] = encodeURIComponent(downloadVersion.trim());
-      if (downloadDefault) headers['x-default'] = '1';
-      const result = await api<{ message: string }>(`/api/admin/projects/${project.slug}/downloads`, {
-        method: 'POST',
-        headers,
-        body: buffer,
-      });
+      const result = await uploadFile(file, { slug:project.slug,kind:'download',platform:downloadPlatform,version:downloadVersion.trim(),isDefault:downloadDefault },setUploadProgress);
       await onChanged(result.message);
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -630,6 +621,10 @@ function ProjectEditor({ project, allTags, onChanged, onError }: EditorProps) {
 
       <section className="editor-card">
         <h3>试玩包（一键发布）</h3>
+        {uploading && <p role="status" className="muted small">{uploadProgress}</p>}
+        <label><input type="checkbox" checked={webIsolation} disabled={uploading !== null}
+          onChange={(event) => setWebIsolation(event.target.checked)} /> 为下一次发布启用多线程隔离（Unity / SharedArrayBuffer）</label>
+        <p className="muted small">需要 HTTPS；外部资源必须允许跨域加载。仅在上传发布后生效。</p>
         <p className="muted small">
           选一个 <code>.html</code> 单文件或 <code>.zip</code> 就能直接上线；ZIP 会自动找入口文件。
           每次发布都会生成新的版本目录，老版本留在历史里可回滚。
@@ -666,6 +661,7 @@ function ProjectEditor({ project, allTags, onChanged, onError }: EditorProps) {
 
       <section className="editor-card">
         <h3>下载包（{project.downloads.length}）</h3>
+        {uploading === 'download' && <p role="status" className="muted small">{uploadProgress}</p>}
         <p className="muted small">
           上传后立刻出现在卡片与详情里；同名文件会覆盖旧版本。每种平台都可以放一个包。
         </p>
@@ -1358,4 +1354,61 @@ function PasswordPanel({ onClose, onDone }: { onClose: () => void; onDone: (mess
       </form>
     </div>
   );
+}
+
+interface ManagedToken { id: string; name: string; projects: string[]; allProjects?: boolean; scopes: string[]; editableFields: string[]; expiresAt: string; canCopy?: boolean }
+function TokenPanel({ projects }: { projects: AdminProject[] }) {
+  const [tokens, setTokens] = useState<ManagedToken[]>([]);
+  const [scopes, setScopes] = useState<string[]>([]);
+  const [fields, setFields] = useState<string[]>([]);
+  const [logs, setLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const empty = (): ManagedToken => ({ id: '', name: '', projects: [], allProjects: true, scopes: ['read'], editableFields: [], expiresAt: new Date(Date.now() + 30 * 86400000).toISOString() });
+  const [draft, setDraft] = useState<ManagedToken>(empty);
+  const [secret, setSecret] = useState('');
+  const [notice, setNotice] = useState('');
+  const scopeLabels: Record<string, string> = { read:'读取项目', create:'创建项目', metadata:'编辑信息', web:'发布试玩', downloads:'上传下载包', media:'管理图片', releases:'发布整包版本', updates:'发布增量更新', feedback:'处理用户反馈' };
+  const fieldLabels: Record<string, string> = { title:'标题', summary:'简介', description:'详细介绍', categories:'类型', tags:'标签', displayVersion:'展示版本', sortOrder:'排序', demo:'示例标记', published:'上架状态' };
+  const load = useCallback(async () => {
+    const data = await api<{ tokens: ManagedToken[]; scopes: string[]; fields: string[] }>('/api/admin/tokens');
+    setTokens(data.tokens); setScopes(data.scopes); setFields(data.fields);
+    setLogs((await api<{ logs: Array<Record<string, unknown>> }>('/api/admin/tokens/logs')).logs);
+  }, []);
+  useEffect(() => { void load().catch(e => setError(String(e))); }, [load]);
+  const perform = async (fn: () => Promise<void>) => { setBusy(true); setError(''); setNotice(''); try { await fn(); await load(); setNotice('操作成功'); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
+  const toggle = (key: 'scopes' | 'editableFields', value: string) => setDraft(d => ({ ...d, [key]: d[key].includes(value) ? d[key].filter(x => x !== value) : [...d[key], value] }));
+  return <div className="token-page">
+    <div className="token-heading"><div>
+    <h2>令牌管理</h2>
+    <p className="muted">管理 AI 与自动化工具的访问凭据，按需分配发布权限。</p></div><span className="pill ok">{tokens.length} 枚令牌</span></div>
+    {notice && <p className="token-feedback" role="status">{notice}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="token-workspace"><aside className="token-list"><div className="token-list-head"><h3>访问令牌</h3><button className="btn primary" onClick={() => { setEditing(null); setDraft(empty()); setSecret(''); }}>＋ 新建</button></div>    {tokens.map(t => <article key={t.id} className={editing === t.id ? "token-item selected" : "token-item"}><div className="token-item-title"><strong>{t.name}</strong><span className={Date.parse(t.expiresAt) > Date.now() ? "pill ok" : "pill off"}>{Date.parse(t.expiresAt) > Date.now() ? "有效" : "已到期"}</span></div><p className="muted small">{t.allProjects ? '全项目（含未来）' : t.projects.join(', ')} · 到期 {new Date(t.expiresAt).toLocaleString()} · {t.scopes.map(s => scopeLabels[s] ?? s).join('、')}</p>
+      <div className="token-item-actions"><button className="btn subtle" disabled={busy} onClick={() => { setEditing(t.id); setDraft(t); setSecret(''); }}>重命名 / 编辑权限</button>
+      <button className="btn subtle" disabled={busy || !t.canCopy} title={!t.canCopy ? '旧令牌仅存哈希，无法复制；可生成新令牌' : ''} onClick={() => void perform(async () => { const r = await api<{ token: string }>(`/api/admin/tokens/${t.id}/copy`, { method: 'POST' }); setSecret(r.token); await navigator.clipboard.writeText(r.token); })}>复制</button>
+      <button className="btn danger" disabled={busy} onClick={() => { if(window.confirm(`删除令牌「${t.name}」？删除后立即失效。`)) void perform(async () => { await api(`/api/admin/tokens/${t.id}`, { method: 'DELETE' }); if(editing === t.id) { setEditing(null); setDraft(empty()); } setSecret(''); }); }}>删除</button>
+    </div></article>)}
+{tokens.length === 0 && <div className="token-empty">还没有令牌<br /><span className="muted small">在右侧生成第一枚访问令牌。</span></div>}</aside><section className="editor-card token-editor">
+    <fieldset disabled={busy}><legend>{editing ? '编辑令牌' : '生成令牌'}</legend>
+      <label className="field"><span>令牌名称</span><input placeholder="例如：项目发布助手" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+      <label className="token-range"><input type="checkbox" checked={!!draft.allProjects} onChange={e => setDraft({ ...draft, allProjects: e.target.checked })} />全项目（含未来项目）</label>
+      <p className="muted small">{draft.allProjects ? '可操作当前及未来的全部项目。' : '仅可操作下方勾选的项目。'}</p>
+      {!draft.allProjects && <div className="token-projects">{projects.map(project => <label key={project.slug} className="token-check"><input type="checkbox" checked={draft.projects.includes(project.slug)} onChange={() => setDraft(d => ({ ...d, projects: d.projects.includes(project.slug) ? d.projects.filter(s => s !== project.slug) : [...d.projects, project.slug] }))} /><span>{project.title}<small>{project.slug}</small></span></label>)}{draft.projects.filter(slug => !projects.some(p => p.slug === slug)).map(slug => <span className="pill" key={slug}>{slug}</span>)}</div>}
+      <label className="field"><span>到期时间</span><input type="datetime-local" value={new Date(new Date(draft.expiresAt).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,16)} onChange={e => { if(e.target.value) setDraft({ ...draft, expiresAt: new Date(e.target.value).toISOString() }); }} /></label>
+      <h3>操作权限</h3><div className="token-check-grid">{scopes.map(scope => <label className="token-check" key={scope}><input type="checkbox" checked={draft.scopes.includes(scope)} onChange={() => toggle('scopes', scope)} />{scopeLabels[scope] ?? scope}</label>)}</div>
+      <h3>可编辑信息</h3><p className="muted small">配合「编辑信息」或「创建项目」权限使用。</p><div className="token-check-grid">{fields.map(field => <label className="token-check" key={field}><input type="checkbox" checked={draft.editableFields.includes(field)} onChange={() => toggle('editableFields', field)} />{fieldLabels[field] ?? field}</label>)}</div>
+      <div className="token-form-actions"><button className="btn primary" type="button" onClick={() => void perform(async () => {
+        const { name, projects, allProjects, scopes, editableFields, expiresAt } = draft;
+        const result = await api<{ token?: string }>(editing ? `/api/admin/tokens/${editing}` : '/api/admin/tokens', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify({ name, projects, allProjects, scopes, editableFields, expiresAt }) });
+        setSecret(result.token ?? ''); setEditing(null); setDraft(empty());
+      })}>{editing ? '保存名称和权限' : '生成'}</button>
+      <button className="btn subtle" type="button" onClick={() => { setEditing(null); setDraft(empty()); setSecret(''); }}>清空 / 取消编辑</button></div>
+    </fieldset>
+    {secret && <p className="token-secret">令牌已就绪 <input readOnly type="password" value={secret} aria-label="新令牌" /><button className="btn primary" onClick={() => void perform(async () => { await navigator.clipboard.writeText(secret); })}>复制新令牌</button></p>}
+    </section></div><section className="editor-card token-logs"><div className="token-list-head"><div><h3>操作日志</h3><p className="muted small">最近 500 条记录</p></div><button className="btn subtle" disabled={busy} onClick={() => void perform(load)}>刷新日志</button></div>
+    {logs.length === 0 && <p className="token-empty muted">暂无操作记录</p>}
+    <div style={{ overflowX: 'auto' }}><table className="stats-table"><thead><tr><th>时间</th><th>令牌</th><th>来源</th><th>操作</th><th>状态</th></tr></thead><tbody>{logs.map((log, i) => <tr key={i}><td>{new Date(String(log.at)).toLocaleString()}</td><td>{String(log.tokenId)}</td><td>{log.actor === 'admin' ? '管理员' : '发布 API'}</td><td>{String(log.action ?? log.method)} {String(log.path ?? '')}</td><td>{String(log.status ?? '完成')}</td></tr>)}</tbody></table></div>
+  </section></div>;
 }

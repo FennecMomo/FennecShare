@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { ProjectServices } from './ProjectServices';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_LABELS, PLATFORM_LABELS, type PublicProjectView } from '../../shared/types';
 import { formatBytes, formatDate } from '../format';
 import { copyText, shareUrlFor } from '../share';
@@ -29,6 +30,8 @@ interface ProjectDialogProps {
 export function ProjectDialog({ project, onClose, onShared }: ProjectDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const open = project !== null;
+  const [tab,setTab]=useState<'overview'|'updates'|'feedback'>('overview');
+  useEffect(()=>setTab('overview'),[project?.slug]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -111,7 +114,9 @@ export function ProjectDialog({ project, onClose, onShared }: ProjectDialogProps
             </button>
           </header>
 
+          <nav className="project-service-tabs" aria-label="项目内容">{([['overview','项目介绍'],['updates','版本动态'],['feedback','反馈建议']] as const).map(([key,label])=><button key={key} className={tab===key?'active':''} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{label}</button>)}</nav>
           <div className="dialog-body">
+            {tab==='overview'?<div className="project-overview">
             <Gallery key={project.slug} images={images} title={project.title} />
 
             <section>
@@ -205,6 +210,7 @@ export function ProjectDialog({ project, onClose, onShared }: ProjectDialogProps
                 </button>
               </div>
             </section>
+            </div>:<ProjectServices key={`${project.slug}:${tab}`} slug={project.slug} mode={tab} />}
           </div>
         </div>
       ) : null}

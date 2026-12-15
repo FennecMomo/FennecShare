@@ -12,12 +12,13 @@ import { appendHistory } from './history.js';
 import { commit } from './manage.js';
 import { PublishError } from './errors.js';
 import type { ReleasePart } from './publish.js';
-import { sha256Buffer } from './hash.js';
+import { sha256Buffer, sha256File } from './hash.js';
 import { loadLimits } from './manifest.js';
 
 export interface DownloadUploadInput {
   fileName: string;
-  buffer: Buffer;
+  buffer?: Buffer;
+  filePath?: string;
   platform: Platform;
   version?: string | null;
   isDefault?: boolean;
@@ -128,18 +129,19 @@ export async function upsertProjectDownload(
   input: DownloadUploadInput,
 ): Promise<DownloadUpdateResult> {
   const limits = loadLimits();
-  const fileName = (input.fileName ?? '').trim();
+  const fileName = input.fileName ?? '';
   if (!isSafeFileName(fileName)) {
     throw new PublishError('invalid_request', '文件名不合法：不能包含路径分隔符、控制字符或首尾空格');
   }
   if (path.extname(fileName).length === 0) {
     throw new PublishError('invalid_request', '文件名需要带扩展名（例如 .exe / .apk / .zip）');
   }
-  if (!Buffer.isBuffer(input.buffer) || input.buffer.length === 0) {
+  const size = input.filePath ? (await fs.promises.stat(input.filePath)).size : input.buffer?.length ?? 0;
+  if (size === 0) {
     throw new PublishError('invalid_upload', '上传内容为空');
   }
-  if (input.buffer.length > limits.maxDownloadBytes) {
-    throw new PublishError('invalid_upload', `文件过大：${input.buffer.length} 字节，上限 ${limits.maxDownloadBytes}`);
+  if (size > limits.maxDownloadBytes) {
+    throw new PublishError('invalid_upload', `文件过大：${size} 字节，上限 ${limits.maxDownloadBytes}`);
   }
 
   await ensureDataLayout(config.dataDir);
@@ -160,14 +162,15 @@ export async function upsertProjectDownload(
     const downloadsDir = path.join(stagingDir, 'downloads');
     await fs.promises.mkdir(downloadsDir, { recursive: true });
 
-    const sha256 = sha256Buffer(input.buffer);
+    const sha256 = input.filePath ? await sha256File(input.filePath) : sha256Buffer(input.buffer!);
     const existingIndex = project.downloads.findIndex(
       (item) => item.fileName.toLowerCase() === fileName.toLowerCase(),
     );
     const replaced = existingIndex >= 0;
     const nextIndex = replaced ? existingIndex : project.downloads.length;
     const storedName = `${String(nextIndex + 1).padStart(2, '0')}-${sha256.slice(0, 8)}${safeExtension(fileName)}`;
-    await fs.promises.writeFile(path.join(downloadsDir, storedName), input.buffer);
+    if (input.filePath) await fs.promises.copyFile(input.filePath, path.join(downloadsDir, storedName));
+    else await fs.promises.writeFile(path.join(downloadsDir, storedName), input.buffer!);
 
     const existing = existingIndex >= 0 ? project.downloads[existingIndex] : undefined;
     // 替换时沿用原来的默认标记，否则「本来默认的那个包」会在替换后失去默认
@@ -182,7 +185,7 @@ export async function upsertProjectDownload(
       fileName,
       platform: input.platform,
       version: input.version === undefined || input.version === null ? null : String(input.version).trim() || null,
-      size: input.buffer.length,
+      size,
       sha256,
       contentType: contentTypeFor(fileName),
       publicUrl: `/download/${slug}/${encodeURIComponent(fileName)}`,

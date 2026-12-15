@@ -1147,3 +1147,35 @@ button {
   font-size: 1rem;
   margin-right: 4px;
 }
+/* Project services use the site's existing blue/teal surfaces and button system. */
+.project-service-tabs { display: flex; flex-shrink: 0; gap: 6px; padding: 0 26px; border-bottom: 1px solid var(--border); }
+.project-service-tabs button { border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font: inherit; font-weight: 600; padding: 13px 16px; cursor: pointer; }
+.project-service-tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+.project-overview { display: grid; gap: 26px; }
+.public-services, .public-feedback { display: grid; gap: 20px; min-width: 0; }
+.service-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.service-empty { padding: 32px 22px; background: var(--surface-soft); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); color: var(--muted); text-align: center; }
+.public-release, .public-receipt { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px; background: var(--surface); }
+.public-release header { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.public-release header strong { font-size: 1.1rem; }
+.public-release time { color: var(--muted); font-size: .8rem; margin-left: auto; }
+.service-note { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; margin: 14px 0; }
+.service-release-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.service-form-row { display: flex; gap: 14px; align-items: start; }
+.public-feedback-form fieldset { margin: 0; border: 0; padding: 0; display: grid; gap: 15px; min-width: 0; }
+.public-feedback-form label { display: grid; gap: 7px; flex: 1; color: var(--ink-soft); font-size: .9rem; font-weight: 600; min-width: 0; }
+.public-feedback input:not([type=file]), .public-feedback select, .public-feedback textarea { width: 100%; padding: 11px 12px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--ink); font: inherit; }
+.public-feedback textarea { resize: vertical; }
+.public-feedback input:focus-visible, .public-feedback textarea:focus-visible, .public-feedback select:focus-visible { outline: 2px solid var(--accent-ring); border-color: var(--accent); }
+.public-feedback-form .btn { justify-self: start; }
+.service-error { color: var(--danger); background: #fff3f2; border: 1px solid #f4d2ce; padding: 12px 15px; border-radius: 10px; }
+.service-success { color: var(--teal); background: #e9f7f2; padding: 12px 15px; border-radius: 10px; }
+.receipt-section { border-top: 1px solid var(--border); padding-top: 24px; display: grid; gap: 16px; }
+.receipt-import { position: relative; color: var(--accent); cursor: pointer; font-size: .85rem; }
+.receipt-import input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.receipt-list { display: grid; gap: 8px; }
+.receipt-row { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; }
+.receipt-select { background: none; border: 0; padding: 6px 0; color: var(--ink); text-align: left; cursor: pointer; font: inherit; flex: 1; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.receipt-select span { color: var(--muted); font-size: .8rem; }
+.public-receipt .note-muted { overflow-wrap: anywhere; }
+@media(max-width:600px) { .project-service-tabs { padding: 0 12px; } .project-service-tabs button { flex: 1; padding: 12px 6px; font-size: .88rem; } .service-form-row { flex-direction: column; } .service-form-row label { width: 100%; } .public-release,.public-receipt { padding: 15px; } }

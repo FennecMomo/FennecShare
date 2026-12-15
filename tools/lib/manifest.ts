@@ -28,6 +28,7 @@ export interface ManifestWeb {
   /** 显式指定入口文件（相对包根目录）；不填则由工具探测唯一入口。 */
   entry: string | null;
   spaFallback: boolean;
+  crossOriginIsolation?: boolean;
 }
 
 export interface ManifestDownload {
@@ -392,7 +393,8 @@ export function loadManifest(manifestPathRaw: string, limits: PublishLimits = lo
         else spaFallback = webObj.spaFallback;
       }
 
-      if (sourcePath) web = { kind, sourcePath, entry, spaFallback };
+      if (webObj.crossOriginIsolation !== undefined && typeof webObj.crossOriginIsolation !== 'boolean') issues.push('web.crossOriginIsolation 必须是布尔值');
+      if (sourcePath) web = { kind, sourcePath, entry, spaFallback, crossOriginIsolation: webObj.crossOriginIsolation === true };
     }
   }
 

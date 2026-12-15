@@ -1,0 +1,34 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { createAdminApiRouter } from '../dist/server/routes/admin.js';
+import { SessionStore } from '../dist/server/admin/sessions.js';
+import { StatsStore } from '../dist/server/stats.js';
+import { createLogger } from '../dist/server/logger.js';
+import { authorize, authenticate, tokenLog } from '../dist/server/publisher/tokens.js';
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'token-admin-'));
+const sessions = new SessionStore();
+const app = express();
+app.use('/api/admin', createAdminApiRouter({ config: { dataDir:root, host:'127.0.0.1', port:0, webDistDir:'dist/web', publicBaseUrl:null, logLevel:'error' }, logger:createLogger('error'), sessions, stats:new StatsStore(root,createLogger('error')) }));
+const server = http.createServer(app);
+try {
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const base=`http://127.0.0.1:${server.address().port}/api/admin/tokens`;
+ const headers={cookie:`fh_admin=${sessions.create().token}`, 'x-fennec-admin':'1','content-type':'application/json'};
+ const policy={name:'Temporary',allProjects:true,projects:[],scopes:['read','create'],editableFields:['title'],expiresAt:new Date(Date.now()+86400000).toISOString()};
+ let r=await fetch(base,{method:'POST',headers,body:JSON.stringify(policy)});assert.equal(r.status,201);const created=await r.json();
+ const credential=created.token;const id=created.record.id;
+ assert(!JSON.stringify(created.record).includes(credential));
+ authorize(await authenticate(root,`Bearer ${credential}`),'create','future-project',['title']);
+ r=await fetch(`${base}/${id}/copy`,{method:'POST',headers});assert.equal((await r.json()).token,credential);
+ r=await fetch(`${base}/${id}`,{method:'PATCH',headers,body:JSON.stringify({...policy,name:'Renamed',allProjects:false,projects:['one']})});assert.equal(r.status,200);
+ const updated=await authenticate(root,`Bearer ${credential}`);assert.equal(updated.name,'Renamed');authorize(updated,'read','one');
+ await tokenLog(root,{actor:'publisher',tokenId:id,method:'GET',path:'/projects',status:200});
+ r=await fetch(`${base}/logs`,{headers});assert((await r.json()).logs.some(x=>x.actor==='publisher'));
+ r=await fetch(base,{headers});const list=await r.json();assert.equal(list.tokens[0].name,'Renamed');assert(!JSON.stringify(list).includes(credential));
+ r=await fetch(`${base}/${id}`,{method:'DELETE',headers});assert.equal(r.status,200);assert.equal(await authenticate(root,`Bearer ${credential}`),null);
+ console.log('PASS: create/copy/rename/permissions/future-project authorization/logs/delete');
+} finally { await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true}); }

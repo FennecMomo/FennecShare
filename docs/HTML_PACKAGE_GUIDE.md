@@ -80,12 +80,13 @@ Pop-Location
 - 纯静态 HTML / CSS / JS，包括 canvas、Web Audio、localStorage、IndexedDB
 - 打包好的 React / Vue / Svelte 等 SPA（配 `spaFallback: true`）
 - 多页面站点，子目录里的 `index.html` 可以直接访问和刷新
-- WASM（`.wasm` 的 MIME 已正确配置为 `application/wasm`）
+- WASM（`.wasm` 的 MIME 为 `application/wasm`）
+- WebGL / Unity Web 构建：自动为 `.gz`、`.br` 返回对应的 `Content-Encoding`，并按压缩前扩展名返回 MIME；不改文件字节。`.unityweb` 保持原样，供 Unity Decompression Fallback 在客户端解压。
+- 需要 `SharedArrayBuffer` 的构建：发布时选择启用多线程隔离，见下节。
 
 不能保证：
 
 - 需要后端接口的项目（本项目不提供任何写接口）
-- 需要 `SharedArrayBuffer` 的项目（需要 COOP/COEP 头，这里没开）
 - 需要 Service Worker 跨路径控制的项目
 - 依赖 `window.top` 访问父页面的项目（试玩页在独立标签打开，不是 iframe）
 
@@ -129,3 +130,23 @@ DATA_DIR=/home/ubuntu/fennec-share-data node dist/tools/publish.js validate --ma
 
 发布工具会自动扫一遍包内文本文件里形如 `src="/...`、`href="/...`、`url(/...` 的引用，
 发现可疑就放在 `warnings` 里提醒你——**它只提示不修改**，因为盲改压缩后的 JS 只会更难查。
+
+## 八、Unity WebGL 发布
+
+将完整构建内容（入口 HTML、Build、TemplateData、StreamingAssets 等实际产物）一起打包上传，保留文件名与资源相对路径。后台“试玩包”默认自动支持未压缩、Gzip 和 Brotli 资源。
+
+需要多线程时，在上传前勾选“为下一次发布启用多线程隔离”；该设置随新版本保存，旧版本及回滚保留各自策略。已有包需重新发布才能改变策略。普通网页默认关闭隔离。
+
+CLI manifest 示例（路径按实际构建目录填写，入口保留原名）：
+
+```json
+"web": {
+  "directory": "./BuildOutput",
+  "entry": "index.html",
+  "crossOriginIsolation": true
+}
+```
+
+开启后，试玩版本返回 `Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Embedder-Policy: require-corp` 和 `Cross-Origin-Resource-Policy: same-origin`。公网必须使用 HTTPS；localhost 可用于开发。外部 CDN、字体、图片等资源需要匹配的 CORS/CORP 策略，否则浏览器可能阻止加载。隔离不应用于网站首页或管理页。
+
+验证：`npm run verify` 检查发布与真实 HTTP 行为；`node tools/webgl-check.mjs` 使用已安装的 Edge 无头浏览器验证 WebGL 上下文、Gzip/Brotli Wasm 流式实例化和 Worker 共享内存。测试只创建临时夹具，不使用展示项目。此测试不是实际 Unity 游戏验收；每个实际包仍需检查加载、交互、音频、存档及目标设备表现。

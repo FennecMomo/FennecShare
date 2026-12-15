@@ -45,7 +45,7 @@ const MIME_TYPES: Record<string, string> = {
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.data': 'application/octet-stream',
-  '.wasm.gz': 'application/octet-stream',
+  '.unityweb': 'application/octet-stream',
 };
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif', '.svg']);

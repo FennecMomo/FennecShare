@@ -103,6 +103,20 @@ export async function backupData(
       await copyOne(statsFile, path.join('stats', 'events.jsonl'));
     }
 
+    // Service state and private feedback are covered by the same data backup.
+    for (const section of ['services', 'feedback']) {
+      const walkService = async (current: string): Promise<void> => {
+        let children: import('node:fs').Dirent[];
+        try { children = await fs.promises.readdir(current, { withFileTypes: true }); } catch(e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
+        for (const child of children) {
+          const file = path.join(current, child.name);
+          if (child.isDirectory()) await walkService(file);
+          else if (child.isFile() && !child.name.endsWith('.tmp') && child.name !== '.publish.lock') await copyOne(file, path.relative(config.dataDir, file));
+        }
+      };
+      await walkService(path.join(config.dataDir, section));
+    }
+
     const manifest: BackupManifest = {
       schemaVersion: 1,
       createdAt: new Date().toISOString(),

@@ -1,12 +1,15 @@
+import { publicServiceRouter } from './services/routes.js';
 import express, { type Express } from 'express';
 import type { AppConfig } from './config.js';
 import type { Logger } from './logger.js';
 import { CatalogStore } from './catalog.js';
+import { createPublisherRouter } from './routes/publisher.js';
 import { createApiRouter } from './routes/api.js';
 import { createPlayMiddleware } from './routes/play.js';
 import { createDownloadMiddleware } from './routes/download.js';
 import { createMediaMiddleware } from './routes/media.js';
 import { createSiteMiddleware } from './routes/site.js';
+import { createHelpMiddleware } from './routes/help.js';
 import { createAdminApiRouter, createAdminPageMiddleware } from './routes/admin.js';
 import { SessionStore } from './admin/sessions.js';
 import { StatsStore } from './stats.js';
@@ -39,6 +42,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Link', '</help>; rel="help"');
     if (logger && config.logLevel === 'debug') {
       logger.debug('request', { method: req.method, path: req.path });
     }
@@ -63,7 +67,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     }
   });
 
+  app.use(createHelpMiddleware(config));
+  app.use('/api/publisher/v1', createPublisherRouter(config));
   app.use('/api/admin', createAdminApiRouter({ config, logger, sessions, stats }));
+  app.use('/api', publicServiceRouter(config));
   app.use('/api', createApiRouter({ store, stats, logger }));
 
   app.use(

@@ -4,8 +4,7 @@
 
 - 本地开发：<http://127.0.0.1:5173/>（`npm run dev`，带热更新）/ <http://127.0.0.1:8787/>（`npm start`，生产模式）
 - 服务器：已部署为 `fennec-share.service`，监听 `127.0.0.1:8770`（Ubuntu 24.04 + Node 24 LTS + systemd）
-- 公网域名：`https://share.fennecmomo.top` —— **尚未映射**，需要先在 Cloudflare 仪表盘加一条
-  Public Hostname 指到 `http://localhost:8770`，步骤见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) 第五节
+- 公网域名：<https://share.fennecmomo.top>（已上线；2026-11-06 经 Hermes 更新至含应用更新、反馈和 AI 帮助中心的构建，见 [验证记录](docs/VALIDATION.md)）。域名映射维护步骤见 [部署指南](docs/DEPLOYMENT.md) 第五节。
 
 ![首页](artifacts/home-desktop.png)
 
@@ -102,6 +101,11 @@ DATA_DIR=/srv/fennec-share/data node dist/tools/publish.js publish --manifest /�
 | `/media/<slug>/r/<releaseId>/<文件>` | 封面/截图，只暴露 catalog 里登记过的图片 |
 | `/api/projects` | 公开项目列表（不含内部存储路径） |
 | `/healthz` | 健康检查（含 catalog 版本与项目计数） |
+| `/help` | AI 使用总览，默认 UTF-8 Markdown；可继续按主题查询子页 |
+| `/help/all` | 当前构建的全部使用说明与更新记录 |
+| `/help/index.json` | 文档索引、版本号、构建标识与页面内容指纹 |
+| `/help/schema.json` | 与发布 API 共用的公开契约及当前限制 |
+| `/llms.txt` | AI 文档发现入口 |
 
 ## 常用命令
 
@@ -159,6 +163,30 @@ node dist/tools/admin.js set-password --password '<新密码>' --out ./admin-aut
 - [docs/HERMES_PUBLISH_GUIDE.md](docs/HERMES_PUBLISH_GUIDE.md)：给 Hermes 的发布手册（manifest 全字段、限额、错误码、排查）
 - [docs/HTML_PACKAGE_GUIDE.md](docs/HTML_PACKAGE_GUIDE.md)：HTML 包怎么写才不会在子路径下白屏
 - [docs/VALIDATION.md](docs/VALIDATION.md)：真实验证记录（本地、浏览器、Linux、服务器）
+
+## 应用更新与用户反馈
+
+项目详情新增「版本动态 / 反馈建议」，后台新增配套「版本更新 / 用户反馈」工作区。支持按平台/渠道发布完整包与自动校验的FAD1差分、整包回退，以及私有回执、附件和反馈处理。
+
+[接入协议与客户端用法](docs/UPDATES_AND_FEEDBACK.md) · [待测试清单](docs/PENDING_TESTS.md)。本地关键流程检查：`node tools/services-smoke.mjs`（先构建，使用临时数据）。
+
+## AI 上传 API 与 skill
+
+独立 Bearer Token API 位于 `/api/publisher/v1`，支持创建草稿、受字段权限控制的编辑、版本整包发布、试玩/下载和真实图片上传。AI 可以先读取 `/schema` 与 `/capabilities` 了解必填信息和当前权限。
+
+部署与签发令牌见 [上传 API 文档](docs/UPLOAD_API.md)；可分发的 [上传 skill](docs/skills/fennec-share-upload/SKILL.md) 与 Node 客户端随仓库提供。令牌按项目、操作、元信息字段及有效期限权，用户授权边界也写入 skill。
+
+## AI 帮助中心
+
+`/help` 提供随构建发布的完整功能导航，可按主题查询发布、分片、WebGL、更新、反馈、后台与更新记录，也可从 `/help/all` 一次读取全部。文档页支持 `.md`、`?format=json` 和 `Accept: application/json`；`/help/index.json` 用于程序发现。软件版本来自 package.json，同版本下以 buildId 区分实际构建。
+
+帮助源文档位于 `docs/help/`，完整构建自动生成 `dist/help/`。新增 Markdown（包括嵌套目录）即可添加子页；仅此专用目录公开。维护步骤见 [帮助文档维护](docs/HELP_MAINTENANCE.md)。
+
+## WebGL / Unity Web
+
+试玩包支持 WebGL、Wasm 及 Gzip/Brotli 预压缩资源。多线程构建可在后台上传前勾选隔离开关，或在 manifest 设置 `web.crossOriginIsolation: true`。完整说明见 [HTML 包指南](docs/HTML_PACKAGE_GUIDE.md#八unity-webgl-发布)。
+
+本地浏览器验收：`node tools/webgl-check.mjs`（需要安装 Edge）。
 
 ## 已知限制
 

@@ -29,6 +29,8 @@ export default defineConfig({
     proxy: {
       '/api': { target: apiTarget, changeOrigin: false },
       '/healthz': { target: apiTarget, changeOrigin: false },
+      '/help': { target: apiTarget, changeOrigin: false },
+      '/llms.txt': { target: apiTarget, changeOrigin: false },
       '/play': { target: apiTarget, changeOrigin: false },
       '/download': { target: apiTarget, changeOrigin: false },
       '/media': { target: apiTarget, changeOrigin: false },
